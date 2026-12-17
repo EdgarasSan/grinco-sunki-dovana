@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="claude:search" content="Grinčo trukdis 16 sunkėjanti dovana kalėdinis žaidimas elfas anglys varpeliai">
+<title>Grinčo trukdis Nr. 16 – Sunkėjanti dovana</title>
+<style>
+  :root { --bg:#0b1630; --panel:#13244a; --gold:#ffd166; --red:#e63946; --green:#2a9d8f; --txt:#f1f5ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--txt);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; overflow:hidden; }
+  #wrap { position:relative; width:100vw; height:100vh; display:flex; align-items:center; justify-content:center; }
+  #stage { position:relative; aspect-ratio:16/9; width:min(100vw, calc(100vh * 16 / 9)); }
+  canvas { width:100%; height:100%; display:block; border-radius:10px; box-shadow:0 10px 40px rgba(0,0,0,.5); touch-action:none; }
+  .overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    background:rgba(5,12,30,.78); border-radius:10px; }
+  .overlay.hidden { display:none; }
+  .card { background:var(--panel); border:2px solid #2c4580; border-radius:16px; padding:22px 28px; max-width:560px; width:92%;
+    text-align:center; box-shadow:0 10px 30px rgba(0,0,0,.4); }
+  .card h1 { margin:0 0 4px; font-size:clamp(20px,3.2vw,30px); color:var(--gold); }
+  .card h2 { margin:0 0 12px; font-size:clamp(15px,2.2vw,20px); font-weight:600; }
+  .card p { margin:8px 0; line-height:1.45; font-size:clamp(12px,1.7vw,15px); color:#d6def5; }
+  .diff { display:flex; gap:8px; justify-content:center; margin:14px 0 6px; flex-wrap:wrap; }
+  button { font:inherit; cursor:pointer; border:none; border-radius:10px; padding:10px 16px; font-weight:700;
+    background:#24407a; color:var(--txt); transition:transform .08s, background .15s; }
+  button:hover { transform:translateY(-1px); background:#2e5199; }
+  button.sel { background:var(--green); }
+  button.go { background:var(--red); font-size:clamp(15px,2vw,18px); padding:12px 28px; margin-top:10px; }
+  button.go:hover { background:#ff4d5a; }
+  .small { font-size:12px !important; color:#9fb0d8 !important; }
+  .stars { font-size:40px; letter-spacing:6px; margin:6px 0; }
+  #touch { position:absolute; left:0; right:0; bottom:8px; display:none; justify-content:space-between; padding:0 12px; pointer-events:none; }
+  #touch .grp { display:flex; gap:12px; pointer-events:auto; }
+  #touch button { width:64px; height:64px; border-radius:50%; font-size:26px; background:rgba(255,255,255,.18); padding:0; }
+  @media (hover:none) and (pointer:coarse) { #touch { display:flex; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="c" width="960" height="540"></canvas>
+
+    <div id="menu" class="overlay">
+      <div class="card">
+        <h1>🎁 Grinčo trukdis Nr. 16</h1>
+        <h2>Sunkėjanti dovana</h2>
+        <p>Elfas turi nunešti dovaną iki lygio pabaigos. Bet Grinčas kas kelias sekundes slapta įmeta į ją <b>anglies gabalą</b>. Dovana sunkėja, todėl elfas eina vis lėčiau ir šoka vis žemiau.</p>
+        <p>🔔 Rink <b>varpelius</b>, kad iškratytum anglis: mažas varpelis numeta 1 kg, didelis (ant pakylų) – 3 kg.<br>
+        🎄 Eglutės yra kontroliniai taškai. Jei dovana pasieks <b>12 kg</b>, elfas suklups.</p>
+        <div class="diff" id="diffBtns">
+          <button data-d="0">Lengvas · kas 4 s</button>
+          <button data-d="1" class="sel">Vidutinis · kas 3 s</button>
+          <button data-d="2">Sunkus · kas 2,2 s</button>
+        </div>
+        <button class="go" id="startBtn">Pradėti</button>
+        <p class="small">Valdymas: ← → arba A D – eiti · Tarpas / ↑ / W – šokti · P – pauzė · M – garsas</p>
+      </div>
+    </div>
+
+    <div id="endScreen" class="overlay hidden">
+      <div class="card">
+        <h1 id="endTitle">Dovana pristatyta!</h1>
+        <div class="stars" id="endStars">★★★</div>
+        <p id="endText"></p>
+        <button class="go" id="againBtn">Žaisti dar kartą</button>
+        <p><button id="menuBtn">Keisti sunkumą</button></p>
+      </div>
+    </div>
+
+    <div id="touch">
+      <div class="grp"><button id="tL">◀</button><button id="tR">▶</button></div>
+      <div class="grp"><button id="tJ">⤒</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const W = 960, H = 540, GY = 460, LEVEL_W = 6800, G = 1700;
+const BASE_SPEED = 270, BASE_JUMP = 640, BASE_ACC = 1500;
+const MAX_KG = 12;
+const DIFFS = [
+  { name:'Lengvas',   interval:4.0 },
+  { name:'Vidutinis', interval:3.0 },
+  { name:'Sunkus',    interval:2.2 },
+];
+
+// ---------- Lygis ----------
+const groundSegs = [[0,1100],[1180,2000],[2080,2900],[2990,3800],[3880,4700],[4790,5600],[5680,LEVEL_W]];
+const moundDefs  = [[500,70,35],[820,80,50],[1400,70,40],[1700,90,60],[2300,80,45],[2600,70,55],
+                    [3200,90,40],[3500,80,60],[4100,70,50],[4400,90,40],[5000,80,55],[5300,70,45],
+                    [5950,90,60],[6300,80,40]];
+const platDefs   = [[650,GY-95,110],[1500,GY-100,110],[2450,GY-95,110],[3330,GY-105,100],
+                    [4230,GY-100,110],[5130,GY-100,110],[6100,GY-95,110]];
+const smallBellDefs = [1000,2150,3950,5780];
+const checkpointXs = [1900,3700,5500];
+const FINISH_X = 6640;
+
+const solids = [];
+groundSegs.forEach(([a,b]) => solids.push({x:a, y:GY, w:b-a, h:200, kind:'ground'}));
+moundDefs.forEach(([x,w,h]) => solids.push({x, y:GY-h, w, h, kind:'mound'}));
+const platforms = platDefs.map(([x,y,w]) => ({x, y, w, h:14}));
+
+let bells = [], checkpoints = [];
+function resetLevelItems() {
+  bells = [];
+  platforms.forEach(p => bells.push({x:p.x+p.w/2, y:p.y-34, big:true, taken:false, ph:Math.random()*6}));
+  smallBellDefs.forEach(x => bells.push({x, y:GY-40, big:false, taken:false, ph:Math.random()*6}));
+  checkpoints = checkpointXs.map(x => ({x, on:false}));
+}
+
+// ---------- Būsena ----------
+let diff = 1;
+let state = 'menu'; // menu, play, collapse, fall, win, over, pause
+let P, kg, coalT, lives, time, camX, cpX, cpKg, collapseT, lostLives, bellsTaken, coalsTotal;
+let particles = [], floaters = [], coals = [], snow = [];
+let shake = 0;
+const keys = {};
+let jumpBuf = 0, coyote = 0, jumpHeldPrev = false;
+let muted = false;
+
+for (let i=0;i<120;i++) snow.push({x:Math.random()*W, y:Math.random()*H, r:Math.random()*2+0.6, s:Math.random()*30+20, d:Math.random()*6});
+const starsBg = Array.from({length:70}, () => ({x:Math.random()*W, y:Math.random()*260, r:Math.random()*1.4+0.3, t:Math.random()*6}));
+
+function newPlayer(x) { return {x, y:GY-46, w:28, h:46, vx:0, vy:0, onGround:true, face:1, walk:0}; }
+
+function startGame() {
+  resetLevelItems();
+  P = newPlayer(80);
+  kg = 1; coalT = 0; lives = 3; time = 0; camX = 0;
+  cpX = 80; cpKg = 1; lostLives = 0; bellsTaken = 0; coalsTotal = 0;
+  particles = []; floaters = []; coals = [];
+  state = 'play';
+  hide('menu'); hide('endScreen');
+  beep(520, .08, 'triangle');
+}
+
+function respawn() {
+  P = newPlayer(cpX);
+  kg = Math.max(1, Math.min(cpKg, 6));
+  coalT = 0; coals = [];
+  state = 'play';
+  floaters.push({x:P.x+14, y:P.y-60, t:1.4, txt:'Bandom dar kartą!', col:'#ffd166'});
+}
+
+function loseLife(reason) {
+  lives--; lostLives++;
+  if (lives <= 0) { endGame(false, reason); return; }
+  respawn();
+}
+
+// ---------- Svoris ----------
+function heaviness() { return Math.min(1, (kg-1)/(MAX_KG-1)); }
+function speedF() { return 1 - 0.65*heaviness(); }
+function jumpF()  { return 1 - 0.42*heaviness(); }
+
+function addKg(n) {
+  kg = Math.min(MAX_KG, kg + n);
+  coalsTotal++;
+  shake = 0.25;
+  floaters.push({x:P.x+14, y:P.y-70, t:1.1, txt:'+'+n+' kg', col:'#ff6b6b'});
+  for (let i=0;i<10;i++) particles.push({x:P.x+14, y:P.y-28, vx:(Math.random()-.5)*160, vy:-Math.random()*160, t:.6, col:'#333'});
+  beep(110, .15, 'square');
+  if (kg >= MAX_KG && state === 'play') { state = 'collapse'; collapseT = 1.6; beep(80,.4,'sawtooth'); }
+}
+function removeKg(n) {
+  const before = kg;
+  kg = Math.max(1, kg - n);
+  floaters.push({x:P.x+14, y:P.y-70, t:1.2, txt:'−'+(before-kg)+' kg', col:'#7CFC9A'});
+}
+
+// ---------- Įvestis ----------
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if ([' ','arrowup','arrowleft','arrowright','arrowdown'].includes(k)) e.preventDefault();
+  if (!keys[k] && (k===' '||k==='arrowup'||k==='w')) jumpBuf = 0.12;
+  keys[k] = true;
+  if (k==='p' || k==='escape') {
+    if (state==='play') state='pause'; else if (state==='pause') state='play';
+  }
+  if (k==='m') muted = !muted;
+  if (k==='enter' && (state==='menu')) startGame();
+});
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k]=false; if (state==='play') state='pause'; });
+
+function bindTouch(id, key) {
+  const el = document.getElementById(id);
+  const on = e => { e.preventDefault(); if (!keys[key] && key===' ') jumpBuf = 0.12; keys[key]=true; };
+  const off = e => { e.preventDefault(); keys[key]=false; };
+  el.addEventListener('touchstart', on, {passive:false});
+  el.addEventListener('touchend', off, {passive:false});
+  el.addEventListener('touchcancel', off, {passive:false});
+  el.addEventListener('mousedown', on); el.addEventListener('mouseup', off); el.addEventListener('mouseleave', off);
+}
+bindTouch('tL','arrowleft'); bindTouch('tR','arrowright'); bindTouch('tJ',' ');
+
+const left  = () => keys['arrowleft'] || keys['a'];
+const right = () => keys['arrowright'] || keys['d'];
+const jumpHeld = () => keys[' '] || keys['arrowup'] || keys['w'];
+
+// ---------- Garsas ----------
+let actx = null;
+function beep(freq, dur, type='sine', vol=0.06) {
+  if (muted) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur);
+  } catch (e) {}
+}
+
+// ---------- Atnaujinimas ----------
+function overlap(a, b) { return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y; }
+
+function update(dt) {
+  // sniegas visada
+  snow.forEach(s => { s.y += s.s*dt; s.x += Math.sin(s.d += dt)*8*dt; if (s.y>H) { s.y=-5; s.x=Math.random()*W; } });
+  particles.forEach(p => { p.t -= dt; p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 500*dt; });
+  particles = particles.filter(p => p.t > 0);
+  floaters.forEach(f => { f.t -= dt; f.y -= 30*dt; });
+  floaters = floaters.filter(f => f.t > 0);
+  if (shake > 0) shake -= dt;
+
+  if (state === 'collapse') {
+    collapseT -= dt;
+    P.vx *= 0.9;
+    if (collapseT <= 0) loseLife('Dovana tapo per sunki – elfas suklupo.');
+    return;
+  }
+  if (state !== 'play') return;
+
+  time += dt;
+
+  // Grinčo anglys
+  coalT += dt;
+  const interval = DIFFS[diff].interval;
+  if (coalT >= interval) {
+    coalT -= interval;
+    coals.push({x:P.x+14+(Math.random()-.5)*200, y:-20, t:0});
+  }
+  for (const c of coals) {
+    c.t += dt;
+    const tx = P.x + 14, ty = P.y - 28;
+    const k = Math.min(1, c.t/0.6);
+    c.dx = c.x + (tx - c.x)*k; c.dy = c.y + (ty - c.y)*k*k;
+    if (k >= 1) { c.done = true; addKg(1); }
+  }
+  coals = coals.filter(c => !c.done);
+  if (state !== 'play') return;
+
+  // judėjimas
+  const sf = speedF(), maxV = BASE_SPEED*sf, acc = BASE_ACC*sf;
+  let dir = (right()?1:0) - (left()?1:0);
+  if (dir) { P.vx += dir*acc*dt; P.face = dir; }
+  else { const fr = (P.onGround ? 1800 : 500)*dt; P.vx = Math.abs(P.vx) <= fr ? 0 : P.vx - Math.sign(P.vx)*fr; }
+  P.vx = Math.max(-maxV, Math.min(maxV, P.vx));
+  if (P.onGround && Math.abs(P.vx) > 5) P.walk += dt * Math.abs(P.vx) / 18;
+
+  // šuolis (coyote + buferis)
+  coyote = P.onGround ? 0.1 : coyote - dt;
+  if (jumpBuf > 0) jumpBuf -= dt;
+  if (jumpBuf > 0 && coyote > 0) {
+    P.vy = -BASE_JUMP * jumpF(); P.onGround = false; coyote = 0; jumpBuf = 0;
+    beep(420 - 200*heaviness(), .1, 'triangle');
+  }
+  const jh = jumpHeld();
+  if (!jh && jumpHeldPrev && P.vy < 0) P.vy *= 0.5;
+  jumpHeldPrev = jh;
+
+  P.vy += G*dt; if (P.vy > 1100) P.vy = 1100;
+
+  // X ašis
+  P.x += P.vx*dt;
+  if (P.x < 0) { P.x = 0; P.vx = 0; }
+  for (const s of solids) if (overlap(P, s)) {
+    if (P.vx > 0) P.x = s.x - P.w; else if (P.vx < 0) P.x = s.x + s.w;
+    else P.x = (P.x + P.w/2 < s.x + s.w/2) ? s.x - P.w : s.x + s.w;
+    P.vx = 0;
+  }
+  // Y ašis
+  const prevBottom = P.y + P.h;
+  P.y += P.vy*dt;
+  P.onGround = false;
+  for (const s of solids) if (overlap(P, s)) {
+    if (P.vy > 0) { P.y = s.y - P.h; P.onGround = true; }
+    else if (P.vy < 0) P.y = s.y + s.h;
+    P.vy = 0;
+  }
+  if (P.vy >= 0 && !(keys['arrowdown']||keys['s'])) {
+    for (const p of platforms) {
+      if (P.x + P.w > p.x && P.x < p.x + p.w && prevBottom <= p.y + 1 && P.y + P.h >= p.y) {
+        P.y = p.y - P.h; P.vy = 0; P.onGround = true;
+      }
+    }
+  }
+
+  // varpeliai
+  for (const b of bells) if (!b.taken) {
+    if (Math.abs(P.x + P.w/2 - b.x) < 24 && Math.abs(P.y + P.h/2 - b.y) < 36) {
+      b.taken = true; bellsTaken++;
+      removeKg(b.big ? 3 : 1);
+      for (let i=0;i<16;i++) particles.push({x:b.x, y:b.y, vx:(Math.random()-.5)*260, vy:-Math.random()*220, t:.7, col: b.big?'#ffd166':'#fff3b0'});
+      beep(b.big?1046:880, .18, 'sine', .08); setTimeout(()=>beep(b.big?1318:1174,.18,'sine',.06), 90);
+    }
+  }
+  // kontroliniai taškai
+  for (const c of checkpoints) if (!c.on && P.x + P.w/2 > c.x) {
+    c.on = true; cpX = c.x - 10; cpKg = kg;
+    floaters.push({x:c.x, y:GY-120, t:1.5, txt:'Kontrolinis taškas!', col:'#8ef0b0'});
+    beep(660,.12,'triangle'); setTimeout(()=>beep(880,.15,'triangle'),110);
+  }
+  // nukritimas
+  if (P.y > H + 60) { beep(150,.3,'sawtooth'); loseLife('Elfas įkrito į prarają.'); return; }
+  // finišas
+  if (P.x + P.w/2 >= FINISH_X) endGame(true);
+
+  camX = Math.max(0, Math.min(LEVEL_W - W, P.x - 320));
+}
+
+function endGame(win, reason) {
+  state = win ? 'win' : 'over';
+  const t = time.toFixed(1).replace('.', ',');
+  document.getElementById('endTitle').textContent = win ? 'Dovana pristatyta! 🎉' : 'Grinčas laimėjo… 😈';
+  let stars = 0;
+  if (win) { stars = 1 + (lostLives === 0 ? 1 : 0) + (kg <= 5 ? 1 : 0); beep(784,.15); setTimeout(()=>beep(988,.15),140); setTimeout(()=>beep(1318,.3),280); }
+  document.getElementById('endStars').textContent = '★'.repeat(stars) + '☆'.repeat(3-stars);
+  document.getElementById('endText').innerHTML = win
+    ? `Laikas: <b>${t} s</b> · Galutinis dovanos svoris: <b>${kg} kg</b><br>Grinčas įmetė anglių: ${coalsTotal} · Surinkta varpelių: ${bellsTaken}<br>Prarasta gyvybių: ${lostLives}<br><span class="small">★ už pristatymą · ★ už visas gyvybes · ★ jei dovana ne sunkesnė nei 5 kg</span>`
+    : `${reason || ''}<br>Gyvybių neliko. Laikas: ${t} s.`;
+  show('endScreen');
+}
+
+// ---------- Piešimas ----------
+function rr(x,y,w,h,r) { ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+
+function drawBg(now) {
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#081028'); g.addColorStop(.6,'#1b2f63'); g.addColorStop(1,'#2d4a8a');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  starsBg.forEach(s => { ctx.globalAlpha = .5 + .5*Math.sin(now/600 + s.t); ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,7); ctx.fill(); });
+  ctx.globalAlpha = 1;
+  // mėnulis
+  ctx.fillStyle = '#fff6d5'; ctx.beginPath(); ctx.arc(700 - camX*0.03, 170, 32, 0, 7); ctx.fill();
+  // tolimos kalvos
+  ctx.fillStyle = '#2a3f78';
+  ctx.beginPath(); ctx.moveTo(0,H);
+  for (let x=0;x<=W;x+=20) ctx.lineTo(x, 340 + Math.sin((x+camX*0.2)/140)*30);
+  ctx.lineTo(W,H); ctx.fill();
+  // eglių siluetai
+  ctx.fillStyle = '#1d2f5c';
+  const off = (camX*0.45) % 120;
+  for (let i=-1;i<10;i++) {
+    const x = i*120 - off, h = 70 + ((i*37 + Math.floor(camX*0.45/120)*37)%40+40)%40;
+    ctx.beginPath(); ctx.moveTo(x, 420); ctx.lineTo(x+30, 420-h); ctx.lineTo(x+60, 420); ctx.fill();
+  }
+}
+
+function drawWorld(now) {
+  ctx.save(); ctx.translate(-Math.round(camX), 0);
+  // žemė
+  for (const s of solids) if (s.kind==='ground') {
+    if (s.x > camX+W || s.x+s.w < camX) continue;
+    ctx.fillStyle = '#5b4636'; ctx.fillRect(s.x, s.y+14, s.w, s.h);
+    ctx.fillStyle = '#eef4ff'; rr(s.x, s.y-4, s.w, 22, 8); ctx.fill();
+    ctx.fillStyle = '#cfdcf5'; ctx.fillRect(s.x+4, s.y+12, s.w-8, 4);
+  }
+  // prarajos ženklas
+  for (let i=0;i<groundSegs.length-1;i++) {
+    const a = groundSegs[i][1], b = groundSegs[i+1][0];
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(a, GY+20, b-a, H);
+  }
+  // sniego kauburiai
+  for (const s of solids) if (s.kind==='mound') {
+    ctx.fillStyle = '#f7fbff';
+    ctx.beginPath(); ctx.moveTo(s.x, GY+2);
+    ctx.lineTo(s.x, s.y+12); ctx.quadraticCurveTo(s.x, s.y, s.x+12, s.y);
+    ctx.lineTo(s.x+s.w-12, s.y); ctx.quadraticCurveTo(s.x+s.w, s.y, s.x+s.w, s.y+12);
+    ctx.lineTo(s.x+s.w, GY+2); ctx.fill();
+    ctx.fillStyle = '#d6e3fa'; ctx.fillRect(s.x+6, s.y+s.h*0.55, s.w-12, 3);
+  }
+  // pakylos
+  for (const p of platforms) {
+    ctx.fillStyle = '#8a5a3b'; rr(p.x, p.y, p.w, p.h, 4); ctx.fill();
+    ctx.fillStyle = '#eef4ff'; rr(p.x-2, p.y-5, p.w+4, 8, 4); ctx.fill();
+    for (let i=8;i<p.w;i+=14) { ctx.fillStyle='rgba(220,240,255,.8)'; ctx.beginPath(); ctx.moveTo(p.x+i,p.y+p.h); ctx.lineTo(p.x+i+3,p.y+p.h+9); ctx.lineTo(p.x+i+6,p.y+p.h); ctx.fill(); }
+  }
+  // kontroliniai taškai – eglutės
+  for (const c of checkpoints) {
+    const x = c.x, y = GY;
+    ctx.fillStyle = '#6b4423'; ctx.fillRect(x-4, y-14, 8, 14);
+    ctx.fillStyle = c.on ? '#2a9d55' : '#2c5a46';
+    for (let i=0;i<3;i++) { ctx.beginPath(); ctx.moveTo(x-26+i*5, y-12-i*22); ctx.lineTo(x, y-44-i*22); ctx.lineTo(x+26-i*5, y-12-i*22); ctx.fill(); }
+    if (c.on) {
+      const cols = ['#ff595e','#ffca3a','#8ac926','#1982c4'];
+      for (let i=0;i<8;i++) { ctx.fillStyle = cols[(i+Math.floor(now/300))%4]; ctx.beginPath(); ctx.arc(x-14+(i%4)*9, y-22-Math.floor(i/4)*24, 3, 0, 7); ctx.fill(); }
+      ctx.fillStyle = '#ffd166'; star(x, y-92, 8);
+    }
+  }
+  // finišas – namelis
+  drawHouse(FINISH_X, GY, now);
+  // varpeliai
+  for (const b of bells) if (!b.taken) drawBell(b.x, b.y + Math.sin(now/300 + b.ph)*4, b.big);
+  // elfas
+  drawElf(now);
+  // anglys
+  for (const c of coals) if (c.dx !== undefined) drawCoal(c.dx, c.dy, c.t*10);
+  // dalelės
+  particles.forEach(p => { ctx.globalAlpha = Math.max(0,p.t/.7); ctx.fillStyle = p.col; ctx.fillRect(p.x-2,p.y-2,4,4); });
+  ctx.globalAlpha = 1;
+  // užrašai
+  ctx.textAlign = 'center'; ctx.font = 'bold 18px Segoe UI, sans-serif';
+  floaters.forEach(f => { ctx.globalAlpha = Math.min(1, f.t); ctx.fillStyle = '#000a'; ctx.fillText(f.txt, f.x+1, f.y+1); ctx.fillStyle = f.col; ctx.fillText(f.txt, f.x, f.y); });
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function star(x,y,r) { ctx.beginPath(); for (let i=0;i<10;i++){ const a=-Math.PI/2+i*Math.PI/5, rr2=i%2?r*.45:r; ctx.lineTo(x+Math.cos(a)*rr2, y+Math.sin(a)*rr2);} ctx.fill(); }
+
+function drawBell(x,y,big) {
+  const s = big ? 1.35 : 0.95;
+  ctx.save(); ctx.translate(x,y); ctx.scale(s,s);
+  ctx.fillStyle = 'rgba(255,209,102,.25)'; ctx.beginPath(); ctx.arc(0,0,20,0,7); ctx.fill();
+  ctx.fillStyle = big ? '#ffc23d' : '#e9d38a';
+  ctx.beginPath(); ctx.moveTo(-11,8); ctx.quadraticCurveTo(-10,-12,0,-12); ctx.quadraticCurveTo(10,-12,11,8); ctx.closePath(); ctx.fill();
+  ctx.fillRect(-13,7,26,4);
+  ctx.fillStyle = '#9c6b00'; ctx.beginPath(); ctx.arc(0,13,3,0,7); ctx.fill();
+  ctx.fillStyle = '#e63946'; ctx.fillRect(-2,-16,4,5);
+  ctx.restore();
+}
+
+function drawCoal(x,y,rot) {
+  ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+  ctx.fillStyle = 'rgba(120,255,120,.25)'; ctx.beginPath(); ctx.arc(0,0,13,0,7); ctx.fill();
+  ctx.fillStyle = '#1b1b1f';
+  ctx.beginPath(); ctx.moveTo(-8,-3); ctx.lineTo(-3,-8); ctx.lineTo(6,-6); ctx.lineTo(9,2); ctx.lineTo(3,8); ctx.lineTo(-6,6); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#4a4a55'; ctx.fillRect(-2,-4,3,2);
+  ctx.restore();
+}
+
+function drawHouse(x, y, now) {
+  ctx.fillStyle = '#7a3e2b'; ctx.fillRect(x, y-110, 150, 110);
+  ctx.fillStyle = '#eef4ff'; ctx.beginPath(); ctx.moveTo(x-16, y-106); ctx.lineTo(x+75, y-170); ctx.lineTo(x+166, y-106); ctx.fill();
+  ctx.fillStyle = '#a14a2f'; ctx.beginPath(); ctx.moveTo(x-8, y-110); ctx.lineTo(x+75, y-162); ctx.lineTo(x+158, y-110); ctx.fill();
+  ctx.fillStyle = '#ffd98a'; ctx.globalAlpha = .8 + .2*Math.sin(now/250);
+  ctx.fillRect(x+16, y-80, 34, 30); ctx.fillRect(x+100, y-80, 34, 30); ctx.globalAlpha = 1;
+  ctx.fillStyle = '#4b2a1a'; ctx.fillRect(x+60, y-60, 30, 60);
+  ctx.fillStyle = '#2a9d55'; ctx.beginPath(); ctx.arc(x+75, y-74, 9, 0, 7); ctx.fill();
+  ctx.fillStyle = '#e63946'; ctx.fillRect(x+72, y-68, 6, 5);
+  ctx.fillStyle = '#ffd166'; ctx.font = 'bold 15px Segoe UI, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('TIKSLAS', x+75, y-122);
+}
+
+function drawElf(now) {
+  const t = heaviness();
+  const x = P.x + P.w/2, footY = P.y + P.h;
+  let squash = 1 - 0.16*t;
+  let lean = 0.10*t*P.face;
+  let collapsed = state === 'collapse';
+  ctx.save();
+  ctx.translate(x, footY);
+  if (collapsed) { const k = Math.min(1, (1.6-collapseT)/0.5); ctx.rotate(k*1.2*P.face); squash = 1 - 0.3*k; }
+  else ctx.rotate(lean);
+  if (t > 0.6 && !collapsed) ctx.translate(Math.sin(now/40)*t*1.5, 0); // drebėjimas
+  ctx.scale(P.face, squash);
+  const sw = Math.sin(P.walk)*(P.onGround?1:0);
+  // kojos
+  ctx.fillStyle = '#1f6b3a';
+  ctx.fillRect(-9 + sw*4, -16, 7, 16); ctx.fillRect(2 - sw*4, -16, 7, 16);
+  ctx.fillStyle = '#7a3b16';
+  ctx.fillRect(-11 + sw*4, -4, 11, 5); ctx.fillRect(1 - sw*4, -4, 11, 5);
+  // kūnas
+  ctx.fillStyle = '#2a9d55'; rr(-12, -38, 24, 24, 6); ctx.fill();
+  ctx.fillStyle = '#ffd166'; ctx.fillRect(-12, -20, 24, 4);
+  // galva
+  ctx.fillStyle = '#f2c6a0'; ctx.beginPath(); ctx.arc(0, -46, 9, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(8,-48); ctx.lineTo(15,-52); ctx.lineTo(9,-43); ctx.fill(); // ausis
+  ctx.fillStyle = '#222'; ctx.fillRect(3, -49, 2, 3);
+  // burna – kuo sunkiau, tuo labiau persikreipusi
+  ctx.strokeStyle = '#7a2b2b'; ctx.lineWidth = 1.5; ctx.beginPath();
+  if (t < 0.4) ctx.arc(3, -43, 3, 0.2, Math.PI-0.2); else { ctx.moveTo(0,-41); ctx.lineTo(6,-42 + t*2); }
+  ctx.stroke();
+  // kepurė
+  ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.moveTo(-10,-51); ctx.lineTo(10,-51); ctx.lineTo(-14 - 4*Math.sin(now/200), -66); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillRect(-10,-53,20,4); ctx.beginPath(); ctx.arc(-14 - 4*Math.sin(now/200), -66, 3, 0, 7); ctx.fill();
+  // rankos į viršų
+  ctx.strokeStyle = '#2a9d55'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  const armY = -60 + t*6;
+  ctx.beginPath(); ctx.moveTo(-10,-34); ctx.lineTo(-12, armY); ctx.moveTo(10,-34); ctx.lineTo(12, armY); ctx.stroke();
+  // dovana
+  const gs = 26 + 14*t;
+  const gy = armY - gs + 2;
+  ctx.fillStyle = '#e63946'; rr(-gs/2, gy, gs, gs, 3); ctx.fill();
+  ctx.fillStyle = '#ffd166'; ctx.fillRect(-3, gy, 6, gs); ctx.fillRect(-gs/2, gy+gs/2-3, gs, 6);
+  ctx.beginPath(); ctx.ellipse(-6, gy-3, 6, 4, -0.5, 0, 7); ctx.ellipse(6, gy-3, 6, 4, 0.5, 0, 7); ctx.fill();
+  // anglies dulkės ant dovanos
+  ctx.fillStyle = 'rgba(30,30,35,.55)';
+  const dots = Math.min(14, kg-1);
+  for (let i=0;i<dots;i++) ctx.fillRect(-gs/2 + 3 + ((i*13)%(gs-6)), gy + 3 + ((i*7)%(gs-6)), 3, 3);
+  ctx.restore();
+  // prakaito lašai
+  if (t > 0.45 && !collapsed) {
+    ctx.fillStyle = '#9fd8ff';
+    for (let i=0;i<2;i++) {
+      const ph = ((now/500) + i*0.5) % 1;
+      ctx.globalAlpha = 1-ph;
+      ctx.beginPath(); ctx.arc(x - 12*P.face + i*20*P.face*0.3, footY - 52 + ph*20, 2.5, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawHUD(now) {
+  // svorio juosta
+  const t = heaviness();
+  ctx.fillStyle = 'rgba(8,16,40,.75)'; rr(14, 12, 300, 64, 10); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 15px Segoe UI, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('🎁 Dovanos svoris: ' + kg + ' / ' + MAX_KG + ' kg', 26, 33);
+  ctx.fillStyle = '#26324f'; rr(26, 42, 276, 14, 7); ctx.fill();
+  const r = Math.round(60 + 195*t), gr = Math.round(200 - 150*t);
+  ctx.fillStyle = `rgb(${r},${gr},80)`; rr(26, 42, Math.max(14, 276*kg/MAX_KG), 14, 7); ctx.fill();
+  if (kg >= MAX_KG - 2 && state==='play') { ctx.fillStyle = `rgba(255,80,80,${.5+.5*Math.sin(now/120)})`; ctx.font='bold 12px Segoe UI'; ctx.fillText('PAVOJUS! Ieškok varpelio!', 150, 70); }
+  ctx.font = '12px Segoe UI, sans-serif'; ctx.fillStyle = '#b9c6e8';
+  ctx.fillText('Greitis ' + Math.round(speedF()*100) + '% · Šuolis ' + Math.round(jumpF()*jumpF()*100) + '%', 26, 70);
+
+  // laikmatis iki kitos anglies
+  const iv = DIFFS[diff].interval, k = Math.min(1, coalT/iv);
+  ctx.fillStyle = 'rgba(8,16,40,.75)'; rr(326, 12, 64, 64, 10); ctx.fill();
+  ctx.strokeStyle = '#26324f'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(358, 44, 22, 0, 7); ctx.stroke();
+  ctx.strokeStyle = k > .75 ? '#ff6b6b' : '#7CFC9A'; ctx.beginPath(); ctx.arc(358, 44, 22, -Math.PI/2, -Math.PI/2 + k*Math.PI*2); ctx.stroke();
+  drawCoal(358, 44, 0);
+
+  // gyvybės ir laikas
+  ctx.fillStyle = 'rgba(8,16,40,.75)'; rr(W-200, 12, 186, 64, 10); ctx.fill();
+  ctx.textAlign = 'right'; ctx.font = 'bold 20px Segoe UI, sans-serif';
+  for (let i=0;i<3;i++) { ctx.fillStyle = i < lives ? '#ff6b81' : '#444c66'; ctx.fillText('❤', W-26 - (2-i)*26, 40); }
+  ctx.fillStyle = '#fff'; ctx.font = '14px Segoe UI, sans-serif';
+  ctx.fillText('⏱ ' + time.toFixed(1).replace('.', ',') + ' s · ' + DIFFS[diff].name, W-26, 64);
+
+  // progresas
+  const pr = Math.min(1, (P.x) / FINISH_X);
+  ctx.fillStyle = 'rgba(8,16,40,.6)'; rr(W/2-160+60, 84, 320, 10, 5); ctx.fill();
+  ctx.fillStyle = '#ffd166'; rr(W/2-160+60, 84, Math.max(10, 320*pr), 10, 5); ctx.fill();
+  checkpointXs.forEach((cx,i) => { ctx.fillStyle = checkpoints[i] && checkpoints[i].on ? '#2a9d55' : '#8fa1c9'; ctx.fillRect(W/2-100 + 320*cx/FINISH_X - 2, 82, 4, 14); });
+
+  if (state === 'pause') {
+    ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#fff'; ctx.textAlign='center'; ctx.font = 'bold 36px Segoe UI, sans-serif';
+    ctx.fillText('Pauzė', W/2, H/2); ctx.font = '16px Segoe UI'; ctx.fillText('Spausk P, kad tęstum', W/2, H/2+30);
+  }
+  if (state === 'collapse') {
+    ctx.fillStyle = 'rgba(120,0,0,.25)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#fff'; ctx.textAlign='center'; ctx.font = 'bold 30px Segoe UI, sans-serif';
+    ctx.fillText('Per sunku! Elfas suklupo…', W/2, H/2-40);
+  }
+}
+
+function drawSnow() {
+  ctx.fillStyle = 'rgba(255,255,255,.85)';
+  snow.forEach(s => { ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill(); });
+}
+
+// ---------- Ciklas ----------
+let last = performance.now();
+function frame(now) {
+  let dt = Math.min(1/30, (now - last)/1000); last = now;
+  update(dt);
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random()-.5)*8*shake*4, (Math.random()-.5)*8*shake*4);
+  drawBg(now);
+  if (P) { drawWorld(now); }
+  drawSnow();
+  if (P && state !== 'menu') drawHUD(now);
+  ctx.restore();
+  requestAnimationFrame(frame);
+}
+
+// meniu fonas
+resetLevelItems(); P = newPlayer(80); kg = 1; coalT = 0; lives = 3; time = 0; camX = 0;
+
+// ---------- UI ----------
+function show(id){ document.getElementById(id).classList.remove('hidden'); }
+function hide(id){ document.getElementById(id).classList.add('hidden'); }
+document.querySelectorAll('#diffBtns button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#diffBtns button').forEach(x => x.classList.remove('sel'));
+  b.classList.add('sel'); diff = +b.dataset.d;
+}));
+document.getElementById('startBtn').addEventListener('click', startGame);
+document.getElementById('againBtn').addEventListener('click', startGame);
+document.getElementById('menuBtn').addEventListener('click', () => { hide('endScreen'); show('menu'); state = 'menu'; });
+
+// testams
+window.__game = { get state(){return state;}, get P(){return P;}, get kg(){return kg;}, get lives(){return lives;},
+  get time(){return time;}, solids, platforms, groundSegs, keys, FINISH_X, setDiff:d=>{diff=d;}, start:startGame,
+  press:(k,v)=>{ if(v && !keys[k] && (k===' ')) jumpBuf=0.12; keys[k]=v; } };
+
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
